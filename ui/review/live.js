@@ -87,16 +87,23 @@ export function createLiveSource(info, { onStatus } = {}) {
       fire('seeked'); fire('timeupdate');
     }
   }
-  // the film's clock: its own, unless the sound is really playing (loaded, not seeking); a sound still loading or stalled
-  // used to hold the picture at its time (0) — now the picture goes on and the sound is brought to it once it can play
   // the film's clock is the picture's own: the sound never sets it (a big WAV in Edge "played" at 0 for seconds, then
-  // jumped). The sound follows: moved to the picture when it drifts more than 0.2 s, checked twice a second.
+  // jumped). The sound follows it WITHOUT seeking: every seek of an <audio> restarts its decoder, clicks, and leaves the
+  // sound still behind the picture, so a 0.2 s rule seeked every half second for the whole film (Dec 20: "clicks while
+  // playing"). Small drift is steered with a few percent of playbackRate (pitch is preserved); only a real gap (a stall
+  // of a second or more) is jumped, once.
   const clock = () => base.t + (performance.now() - base.at) / 1000 * rate;
+  const HARD_SEEK = 1, DEAD_BAND = 0.03, STEER_GAIN = 0.25, STEER_MAX = 0.04;
   let syncAt = 0;
   function syncAudio() {
-    const now = performance.now(); if (!audio || now - syncAt < 500) return; syncAt = now;
-    if (audio.paused || audio.ended || audio.seeking || audio.readyState < 2) return;
-    if (t < (audio.duration || Infinity) - 0.3 && Math.abs(audio.currentTime - t) > 0.2) try { audio.currentTime = t; } catch { }
+    const now = performance.now(); if (!audio || now - syncAt < 250) return; syncAt = now;
+    if (audio.paused || audio.ended || audio.seeking || audio.readyState < 3) return;
+    if (t >= (audio.duration || Infinity) - 0.3) return;
+    const drift = t - audio.currentTime;   // > 0: the sound is behind the picture
+    if (Math.abs(drift) > HARD_SEEK) { try { audio.currentTime = t; audio.playbackRate = rate; } catch { } return; }
+    const steer = Math.abs(drift) < DEAD_BAND ? 0 : Math.max(-STEER_MAX, Math.min(STEER_MAX, drift * STEER_GAIN));
+    const want = rate * (1 + steer);
+    if (Math.abs(audio.playbackRate - want) > 1e-3) try { audio.playbackRate = want; } catch { }
   }
   function loop() {
     if (destroyed) return;

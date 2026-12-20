@@ -213,3 +213,23 @@ test('reload respects pausing during load and destroy cancels delayed play, seek
   assert.equal(h.draws.length, draws); assert.equal(h.audio.playCount, 1); assert.equal(h.src.paused, true);
   assert.equal(h.src.snap(20), null); assert.equal(h.iframes.at(-1).removed, true);
 });
+
+test('audio drift while playing is steered with playbackRate, not seeks; only a big gap is jumped', () => {
+  const h = harness(); h.src.play();
+  let sets = 0, value = h.audio.currentTime;
+  Object.defineProperty(h.audio, 'currentTime', { get: () => value, set: v => { sets++; value = v; } });
+  const step = ms => { h.advance(ms); h.frame(); };
+  // the sound starts 0.3 s late and lags: no seek, rate goes up a little (pitch preserved by the element)
+  step(1000); value = 0.7; step(300);
+  assert.equal(sets, 0); assert.ok(h.audio.playbackRate > 1 && h.audio.playbackRate <= 1.04 + 1e-9, 'rate ' + h.audio.playbackRate);
+  // sound ahead of the picture: rate goes down
+  value = h.src.currentTime + 0.6; step(300);
+  assert.equal(sets, 0); assert.ok(h.audio.playbackRate < 1 && h.audio.playbackRate >= 0.96 - 1e-9);
+  // back in step: rate returns to normal
+  value = h.src.currentTime + 0.3; step(300);
+  assert.equal(sets, 0); assert.equal(h.audio.playbackRate, 1);
+  // a gap of more than a second is jumped once and the rate reset
+  value = h.src.currentTime - 1.5; step(300);
+  assert.equal(sets, 1); assert.equal(h.audio.playbackRate, 1); assert.ok(Math.abs(value - h.src.currentTime) < 0.5);
+  h.src.destroy();
+});
